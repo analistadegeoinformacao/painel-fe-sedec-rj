@@ -97,7 +97,11 @@ test("REDEC e município aceitam várias escolhas, e o link guarda todas", async
   await expect.poll(n).toBe(total);
 });
 
-test("filtro de horário recorta cada dia, atravessa a meia-noite e vai no link", async ({ page }) => {
+test("filtro de horário recorta cada dia, atravessa a meia-noite e vai no link", async ({ page, request }) => {
+  // a conta esperada sai dos próprios dados publicados: ocorrência sem data/hora legível (avisada na
+  // Qualidade dos dados) não cai em nenhuma janela de horário e não pode bloquear a publicação
+  const linhas = await (await request.get("/data/sisgeo.json")).json();
+  const comHora = linhas.filter((l) => l.data_ocorrencia?.slice(11, 16)).length;
   await abrir(page, "#amb=sisgeo&aba=depuracao");
   const kpi = page.locator("#s-dep-kpis .kpi__valor").first(); // Registradas
   const n = async () => Number((await kpi.innerText()).replace(/\D/g, ""));
@@ -123,7 +127,7 @@ test("filtro de horário recorta cada dia, atravessa a meia-noite e vai no link"
   await janela("22:00", "23:59");
   const fimDoDia = await n();
   expect(noite).toBe(madrugada + fimDoDia);
-  expect(manha + tarde + noite).toBe(total);
+  expect(manha + tarde + noite).toBe(comHora);
   // o horário não mexe nos botões de período e some ao limpar
   await page.click("#f-limpar");
   await expect(page.locator("#f-hde")).toHaveValue("");
