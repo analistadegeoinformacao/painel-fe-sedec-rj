@@ -408,17 +408,22 @@ function retratosDiarios() {
 let COBERTURA = null;
 function cobertura() {
   if (COBERTURA && COBERTURA.base === BASE.dados.danos_historico) return COBERTURA;
-  const fim = new Map();
+  const fim = new Map(), inicio = new Map();
   let atual = null, maxData = "";
   for (const l of (BASE.dados.danos_historico || []).filter(ehRetrato)) {
     const f = l.id_fonte || "";
     if (!fim.has(f) || l.data_ref > fim.get(f)) fim.set(f, l.data_ref);
+    if (!inicio.has(f) || l.data_ref < inicio.get(f)) inicio.set(f, l.data_ref);
     if (l.data_ref > maxData) { maxData = l.data_ref; atual = f; }
   }
   const fimHistorico = [...fim.entries()].filter(([f]) => f !== atual).reduce((m, [, d]) => (d > m ? d : m), "");
   const iniAtual = (BASE.dados.danos_historico || []).filter((l) => ehRetrato(l) && (l.id_fonte || "") === atual)
     .reduce((m, l) => (!m || l.data_ref < m ? l.data_ref : m), "");
-  COBERTURA = { base: BASE.dados.danos_historico, fim, atual, fimHistorico, iniAtual };
+  // dias sem base de comparação: uma fonte começa (os números dela já podem vir acumulados de antes)
+  // ou uma fonte histórica acaba de vencer (a queda não é redução de verdade)
+  const semBase = new Set([...inicio.values(), ...[...fim.entries()].filter(([f]) => f !== atual).map(([, d]) => somaDias(d, 1))]);
+  const primeiroDia = [...inicio.values()].sort()[0] || "";
+  COBERTURA = { base: BASE.dados.danos_historico, fim, atual, fimHistorico, iniAtual, semBase, primeiroDia };
   return COBERTURA;
 }
 const valeEm = (l, dia, cob) => (l.id_fonte || "") === cob.atual || dia <= cob.fim.get(l.id_fonte || "");
@@ -448,14 +453,44 @@ function evolucaoDanos(retratos, campo, ini, fim) {
   }
   return pontos;
 }
+// Movimento de um dia: quanto o total mudou em relação à véspera e quando foi o último acréscimo.
+// "inicio" é o último dia sem base de comparação; nele o delta é null.
+function movimentoDanos(retratos, campo, dia) {
+  const cob = cobertura();
+  let anterior = 0, delta = null, inicio = "", acrescimos = [];
+  for (const [d, v] of evolucaoDanos(retratos, campo, cob.primeiroDia, dia)) {
+    const total = v ?? 0;
+    if (cob.semBase.has(d)) { inicio = d; acrescimos = []; delta = null; }
+    else {
+      delta = total - anterior;
+      if (delta > 0) acrescimos.push({ d, de: anterior });
+      // óbito que sai é correção: o acréscimo desfeito deixa de contar como "último"
+      else if (campo === "obitos") acrescimos = acrescimos.filter((a) => a.de < total);
+    }
+    anterior = total;
+  }
+  return { delta, inicio, acrescimo: acrescimos.at(-1)?.d || "" };
+}
+// textos do cartão: sempre "registrado", porque a data é a do registro, não a do fato
+function textoMovimento(campo, { delta, inicio, acrescimo }, dia) {
+  const em = fmtData(dia);
+  if (delta === null) return { mov: `Início da série em ${fmtData(inicio)} · sem comparação` };
+  if (delta > 0) return { mov: `+${fmt(delta)} ${delta === 1 ? "registrado" : "registrados"} em ${em}` };
+  const mov = !delta ? `Nenhum acréscimo registrado em ${em}`
+    : campo === "obitos" ? `Correção: −${fmt(-delta)} em ${em}` : `Redução de ${fmt(-delta)} registrada em ${em}`;
+  return { mov, nota: acrescimo ? `último acréscimo registrado em ${fmtData(acrescimo)}`
+    : `nenhum acréscimo desde o início da série, em ${fmtData(inicio)}` };
+}
+// óbitos e total de afetados são lidos como acumulado; desalojados e desabrigados, que diminuem, como situação vigente
+const legendaDanos = (campo, dia) => `${["obitos", "afetados"].includes(campo) ? "acumulado até" : "situação vigente em"} ${fmtData(dia)}`;
 const ROTULO_ALERTA = { idap: "IDAP", cb: "Cell Broadcast", sirene: "Sirenes" };
 
-// Cartões de danos humanos: com o histórico, situação na data "Até" (sem filtro, hoje);
+// Cartões de danos humanos: com o histórico, situação na data "Até" (sem filtro ou data futura: hoje);
 // sem ele (planilha fora do ar), a aba DANOS HUMANOS da NOVA BASE, como antes.
 function dadosDanos() {
   if (temHistorico()) {
     const retratos = retratosDiarios() || [];
-    const dia = st.ate || hojeBRT();
+    const dia = st.ate && st.ate < hojeBRT() ? st.ate : hojeBRT();
     const linhas = situacaoEm(retratos, dia);
     const ultimo = linhas.reduce((m, l) => (l.data_ref > m ? l.data_ref : m), "");
     return { historico: true, retratos, dia, linhas, ultimo, cob: cobertura() };
@@ -467,27 +502,38 @@ function dadosDanos() {
   return { historico: false, linhas };
 }
 function cartoesDanos(danos) {
-  // "situação atual" / "dados históricos · situação em 15/04/2026" / "sem dados nesta data"
-  const hoje = !danos.historico || danos.dia >= hojeBRT();
-  let sub = "situação atual · aba DANOS HUMANOS";
-  if (danos.historico) {
+  // sem registro na data: "sem dados em … · dados históricos até …" ou "sem registro em …"
+  let vazio = "";
+  if (danos.historico && !danos.linhas.length) {
     const cob = danos.cob;
-    if (danos.linhas.length) {
-      sub = hoje ? "situação atual" : `${ehHistorico(danos.dia, cob) ? "dados históricos · " : ""}situação em ${fmtData(danos.dia)}`;
-    } else if (cob.fimHistorico && danos.dia > cob.fimHistorico && cob.iniAtual && danos.dia < cob.iniAtual) {
-      sub = `sem dados em ${fmtData(danos.dia)} · dados históricos até ${fmtData(cob.fimHistorico)}; dados atuais desde ${fmtData(cob.iniAtual)}`;
-    } else {
-      sub = `sem registro em ${fmtData(danos.dia)}`;
-    }
+    vazio = cob.fimHistorico && danos.dia > cob.fimHistorico && cob.iniAtual && danos.dia < cob.iniAtual
+      ? `sem dados em ${fmtData(danos.dia)} · dados históricos até ${fmtData(cob.fimHistorico)}; dados atuais desde ${fmtData(cob.iniAtual)}`
+      : `sem registro em ${fmtData(danos.dia)}`;
   }
   return DANOS.map(([campo, rotulo]) => {
     const n = danos.linhas && danos.linhas.length ? soma(danos.linhas, campo) : danos.linhas && !danos.historico ? 0 : null;
     const ativo = st.danos === campo;
-    const sub2 = campo === "afetados" && danos.linhas?.length ? `${sub} · inclui desalojados, desabrigados e óbitos · outros: ${fmt(soma(danos.linhas, "outros_afetados"))}` : sub;
-    return { rotulo, valor: n ?? "—", sub: sub2, destaque: ativo,
+    let sub = "situação atual · aba DANOS HUMANOS", movimento = {};
+    if (vazio) sub = vazio;
+    else if (danos.historico) {
+      sub = `${ehHistorico(danos.dia, danos.cob) ? "dados históricos · " : ""}${legendaDanos(campo, danos.dia)}`;
+      movimento = textoMovimento(campo, movimentoDanos(danos.retratos, campo, danos.dia), danos.dia);
+    }
+    if (campo === "afetados" && danos.linhas?.length) sub += ` · inclui desalojados, desabrigados e óbitos · outros: ${fmt(soma(danos.linhas, "outros_afetados"))}`;
+    return { rotulo, valor: n ?? "—", ...movimento, sub, destaque: ativo,
       ...(n ? { acao: () => { st.danos = ativo ? "" : campo; atualizar(); }, rotuloAcao: ativo ? "Fechar" : "Clique para detalhar",
         dicaAcao: ativo ? "Fechar a lista" : `Mostrar os municípios que somam ${fmt(n)}` } : {}) };
   });
+}
+// título do bloco: deixa claro que os números não são do dia, e sim o que há registrado até a data
+function cabecalhoDanos(danos) {
+  let titulo = "Danos humanos · situação atual", dica = "aba DANOS HUMANOS";
+  if (danos.historico) {
+    titulo = `Danos humanos · ${danos.linhas.length ? "acumulado até" : "sem registro em"} ${fmtData(danos.dia)}`;
+    dica = danos.linhas.length ? "Não representa ocorrências de um único dia." : "";
+  }
+  document.getElementById("r-danos-bloco-titulo").textContent = titulo;
+  document.getElementById("r-danos-bloco-dica").textContent = dica;
 }
 
 const REDECS = {
@@ -498,8 +544,8 @@ const REDECS = {
       { rotulo: "Eventos", valor: ev?.length ?? "—", sub: descricaoPeriodo(), destaque: true },
       { rotulo: "Municípios atingidos", valor: ev ? muns(ev) : "—", sub: "de 92 no estado" },
       { rotulo: "Decretos vigentes", valor: dec ? dec.filter(vigente).length : "—", sub: "situação hoje" },
-      ...cartoesDanos(danos),
     ]));
+    seguro("r-kpis-danos", (el) => { cabecalhoDanos(danos); kpis(el, cartoesDanos(danos)); });
     // ao clicar num cartão de danos humanos: só os municípios que compõem aquele número
     seguro("r-danos", (el) => {
       const sec = el.closest(".cartao");
@@ -509,16 +555,16 @@ const REDECS = {
       const [campo, rotulo] = item;
       const linhas = danos.linhas.filter((l) => (l[campo] || 0) > 0);
       document.getElementById("r-danos-titulo").textContent = danos.historico
-        ? `${rotulo}: ${fmt(soma(linhas, campo))} ${danos.dia >= hojeBRT() ? "hoje" : `em ${fmtData(danos.dia)}`} — de onde vem`
+        ? `${rotulo}: ${fmt(soma(linhas, campo))} · ${legendaDanos(campo, danos.dia)} — por município`
         : `${rotulo}: ${fmt(soma(linhas, campo))} — de onde vem`;
       document.getElementById("r-danos-dica").textContent = danos.historico
-        ? "último retrato de cada município até a data escolhida"
+        ? "último registro de cada município até a data escolhida"
         : "linhas da aba DANOS HUMANOS que somam o número do cartão";
       const colunas = danos.historico
         ? [{ campo: "municipio", titulo: "Município", formato: titulo }, { campo: "redec", titulo: "REDEC", formato: rotuloRedec },
           ...[["desalojados", "Desalojados"], ["desabrigados", "Desabrigados"], ["obitos", "Óbitos"], ["outros_afetados", "Outros afetados"], ["afetados", "Afetados (total)"]]
             .map(([c, r]) => ({ campo: c, titulo: c === campo ? `▶ ${r}` : r, tipo: "num" })),
-          { campo: "data_ref", titulo: "Retrato de", formato: fmtData }]
+          { campo: "data_ref", titulo: "Registro de", formato: fmtData }]
         : [{ campo: "municipio", titulo: "Município", formato: titulo }, { campo: "redec", titulo: "REDEC", formato: rotuloRedec },
           ...DANOS.map(([c, r]) => ({ campo: c, titulo: c === campo ? `▶ ${r}` : r, tipo: "num" }))];
       tabela(el, { nome: `danos_humanos_${campo}`, linhas, porPagina: 100, ordem: { campo, dir: -1 }, colunas });
