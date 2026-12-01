@@ -60,8 +60,14 @@ Os danos humanos do ambiente Eventos REDECs vêm da planilha **Histórico de Dan
   retratos diários (o resto aparece em *Consulta*). Regras de preenchimento: aba `LEIA-ME` da planilha.
 - **Afetados (total) = desalojados + desabrigados + óbitos + outros afetados.** As quatro categorias não se sobrepõem.
   Na aba DANOS HUMANOS da NOVA BASE, a coluna AFETADOS são os outros afetados.
-- **Cartões (Visão geral):** situação na data "Até" (sem filtro: hoje) = soma do **último retrato de cada município
-  até aquela data**. Datas diferentes nunca se somam. Clicar num cartão lista os municípios e a data do retrato de cada um.
+- **Cartões (Visão geral):** bloco próprio, "Danos humanos · acumulado até DD/MM/AAAA". Valor na data "Até" (sem
+  filtro: hoje) = soma do **último retrato de cada município até aquela data**. Datas diferentes nunca se somam.
+  Óbitos e Afetados aparecem como "acumulado até"; Desalojados e Desabrigados, como "situação vigente em".
+  Clicar num cartão lista os municípios e a data do registro de cada um.
+- **Movimento do dia:** cada cartão compara a data com a véspera ("+N registrados", "Nenhum acréscimo registrado" e a
+  data do último acréscimo, "Redução" ou, em óbitos, "Correção"). A data é a do registro, não a do fato. No primeiro
+  dia de cada fonte (e no dia seguinte ao fim de uma fonte histórica) não há comparação. Em óbitos, um acréscimo
+  desfeito por correção deixa de contar como o último.
   O gráfico "Evolução dos danos humanos" faz a mesma conta para cada dia do período.
 - **Dados históricos x dados atuais:** a fonte com o retrato mais recente é a **atual** (aba DANOS HUMANOS, F003) e
   vale até a próxima mudança. As outras são **dados históricos** (ex.: Planilha Situacional, até 03/06/2026) e valem só

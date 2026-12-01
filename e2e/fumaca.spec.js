@@ -390,7 +390,7 @@ test("mapa: botão enquadra o estado do RJ", async ({ page }) => {
 
 test("REDECs: cartão de danos humanos mostra as linhas que somam o número", async ({ page }) => {
   await abrir(page, "#amb=redecs");
-  const cartao = page.locator("#r-kpis button.kpi").filter({ has: page.locator(".kpi__rotulo", { hasText: /^Desalojados$/ }) });
+  const cartao = page.locator("#r-kpis-danos button.kpi").filter({ has: page.locator(".kpi__rotulo", { hasText: /^Desalojados$/ }) });
   test.skip(await cartao.count() === 0, "amostra sem desalojados");
   const total = Number((await cartao.locator(".kpi__valor").innerText()).replace(/\D/g, ""));
   await cartao.click();
@@ -404,7 +404,7 @@ test("REDECs: cartão de danos humanos mostra as linhas que somam o número", as
 });
 
 test("REDECs: danos humanos mostram a situação na data escolhida (último retrato de cada município)", async ({ page }) => {
-  const valor = async (rotulo) => Number((await page.locator("#r-kpis .kpi").filter({ has: page.locator(".kpi__rotulo", { hasText: new RegExp(`^${rotulo}$`) }) })
+  const valor = async (rotulo) => Number((await page.locator("#r-kpis-danos .kpi").filter({ has: page.locator(".kpi__rotulo", { hasText: new RegExp(`^${rotulo}$`) }) })
     .locator(".kpi__valor").innerText()).replace(/\D/g, ""));
   // a conta esperada sai dos próprios dados publicados (amostra no PR, planilha real na publicação)
   await abrir(page, "#amb=redecs");
@@ -431,7 +431,8 @@ test("REDECs: danos humanos mostram a situação na data escolhida (último retr
   await page.goto("about:blank"); // só trocar o # não recarrega a página
   await abrir(page, `#amb=redecs&ate=${esperado.dia}&periodo=`);
   const [a, m, d] = esperado.dia.split("-");
-  await expect(page.locator("#r-kpis .kpi", { hasText: `situação em ${d}/${m}/${a}` }).first()).toBeVisible();
+  // a data pode cair no intervalo sem dados: o título diz "sem registro"
+  await expect(page.locator("#r-danos-bloco-titulo")).toHaveText(new RegExp(`(acumulado até|sem registro em) ${d}/${m}/${a}$`));
   expect(await valor("Desalojados")).toBe(esperado.desalojados);
   expect(await valor("Desabrigados")).toBe(esperado.desabrigados);
   expect(await valor("Óbitos")).toBe(esperado.obitos);
@@ -446,24 +447,65 @@ test("REDECs: danos humanos da amostra (números conferidos à mão)", async ({ 
   await abrir(page, "#amb=redecs&ate=2026-02-23&periodo=");
   const linhas = await page.evaluate(async () => (await (await fetch("data/danos_historico.json", { cache: "no-cache" })).json()).length);
   test.skip(linhas !== 21, "dados reais: conferência pela própria base no teste anterior");
-  const valor = async (rotulo) => Number((await page.locator("#r-kpis .kpi").filter({ has: page.locator(".kpi__rotulo", { hasText: new RegExp(`^${rotulo}$`) }) })
+  const valor = async (rotulo) => Number((await page.locator("#r-kpis-danos .kpi").filter({ has: page.locator(".kpi__rotulo", { hasText: new RegExp(`^${rotulo}$`) }) })
     .locator(".kpi__valor").innerText()).replace(/\D/g, ""));
   expect(await valor("Desalojados")).toBe(433);
   expect(await valor("Afetados")).toBe(433 + 105 + 4 + 5400);
   await page.goto("about:blank");
   await abrir(page, "#amb=redecs&ate=2026-03-02&periodo=");
   expect(await valor("Desalojados")).toBe(396); // Rio Bonito zerou em 25/02 e Barra Mansa em 02/03
-  await expect(page.locator("#r-kpis .kpi", { hasText: "dados históricos · situação em 02/03/2026" }).first()).toBeVisible();
+  await expect(page.locator("#r-kpis-danos .kpi", { hasText: "dados históricos · situação vigente em 02/03/2026" }).first()).toBeVisible();
   // dados históricos (F002) vão até 02/03; a fonte atual (F003) começa em 20/03: no meio, sem dados (não repete 02/03)
   await page.goto("about:blank");
   await abrir(page, "#amb=redecs&ate=2026-03-10&periodo=");
-  await expect(page.locator("#r-kpis .kpi", { hasText: "sem dados em 10/03/2026" }).first()).toBeVisible();
-  expect(await page.locator("#r-kpis .kpi").filter({ has: page.locator(".kpi__rotulo", { hasText: /^Desalojados$/ }) }).locator(".kpi__valor").innerText()).toBe("—");
+  await expect(page.locator("#r-kpis-danos .kpi", { hasText: "sem dados em 10/03/2026" }).first()).toBeVisible();
+  expect(await page.locator("#r-kpis-danos .kpi").filter({ has: page.locator(".kpi__rotulo", { hasText: /^Desalojados$/ }) }).locator(".kpi__valor").innerText()).toBe("—");
   // a partir de 20/03 só a fonte atual vale: Angra 50 desalojados (Cambuci zerou; os históricos não entram)
   await page.goto("about:blank");
   await abrir(page, "#amb=redecs&ate=2026-03-25&periodo=");
   expect(await valor("Desalojados")).toBe(50);
   expect(await valor("Afetados")).toBe(60);
+});
+
+test("REDECs: danos humanos separam o total acumulado do que foi registrado no dia", async ({ page }) => {
+  const ver = async (ate) => { await page.goto("about:blank"); await abrir(page, `#amb=redecs&ate=${ate}&periodo=`); };
+  const cartao = (rotulo) => page.locator("#r-kpis-danos .kpi").filter({ has: page.locator(".kpi__rotulo", { hasText: new RegExp(`^${rotulo}$`) }) });
+  await ver("2026-02-20");
+  const linhas = await page.evaluate(async () => (await (await fetch("data/danos_historico.json", { cache: "no-cache" })).json()).length);
+  test.skip(linhas !== 21, "textos conferidos à mão só na amostra");
+  await expect(cartao("Óbitos")).toContainText("Início da série em 20/02/2026 · sem comparação");
+  await ver("2026-02-23");
+  await expect(page.locator("#r-danos-bloco-titulo")).toHaveText("Danos humanos · acumulado até 23/02/2026");
+  await expect(cartao("Óbitos").locator(".kpi__mov")).toHaveText("+1 registrado em 23/02/2026");
+  await ver("2026-02-25");
+  await expect(cartao("Óbitos")).toContainText("Nenhum acréscimo registrado em 25/02/2026");
+  await expect(cartao("Óbitos")).toContainText("último acréscimo registrado em 23/02/2026");
+  await expect(cartao("Óbitos")).toContainText("acumulado até 25/02/2026");
+  await expect(cartao("Desalojados").locator(".kpi__mov")).toHaveText("+47 registrados em 25/02/2026");
+  await ver("2026-03-02");
+  await expect(cartao("Desalojados").locator(".kpi__mov")).toHaveText("Redução de 84 registrada em 02/03/2026");
+  await ver("2026-03-10"); // intervalo sem dados: nada de "+0"
+  await expect(page.locator("#r-danos-bloco-titulo")).toHaveText("Danos humanos · sem registro em 10/03/2026");
+  await expect(page.locator("#r-kpis-danos .kpi__mov")).toHaveCount(0);
+  await ver("2026-03-20"); // começa a fonte atual: o que ela traz não conta como novo
+  await expect(cartao("Desalojados")).toContainText("Início da série em 20/03/2026");
+  await ver("2026-03-25");
+  await expect(cartao("Óbitos")).toContainText("nenhum acréscimo desde o início da série, em 20/03/2026");
+  await cartao("Desalojados").click();
+  await expect(page.locator("#r-danos-titulo")).toHaveText("Desalojados: 50 · situação vigente em 25/03/2026 — por município");
+});
+
+test("REDECs: óbito retirado por correção não aparece como último acréscimo", async ({ page }) => {
+  // dados montados no próprio teste (vale também na publicação, com a planilha real)
+  const linha = (data_ref, cod_ibge, obitos) => ({ data_ref, cod_ibge, municipio: `M${cod_ibge}`, redec: "REDEC 1 - CAPITAL", obitos,
+    desabrigados: 0, desalojados: 0, outros_afetados: 0, tipo_registro: "RETRATO DIÁRIO", id_fonte: "F003" });
+  await page.route(/data\/danos_historico\.json/, (r) => r.fulfill({ json: [
+    linha("2026-01-01", 1, 0), linha("2026-01-02", 1, 1), linha("2026-01-04", 2, 1), linha("2026-01-06", 2, 0),
+  ] }));
+  await abrir(page, "#amb=redecs&ate=2026-01-06&periodo=");
+  const obitos = page.locator("#r-kpis-danos .kpi").filter({ has: page.locator(".kpi__rotulo", { hasText: /^Óbitos$/ }) });
+  await expect(obitos.locator(".kpi__mov")).toHaveText("Correção: −1 em 06/01/2026");
+  await expect(obitos).toContainText("último acréscimo registrado em 02/01/2026");
 });
 
 test("REDECs: botão do mapa alterna entre Eventos e Decretos vigentes", async ({ page }) => {
