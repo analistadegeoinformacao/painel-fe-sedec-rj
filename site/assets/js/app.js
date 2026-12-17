@@ -437,6 +437,20 @@ function situacaoEm(retratos, dia) {
   }
   return [...ult.values()].filter((l) => valeEm(l, dia, cob));
 }
+// "Registrado desde": início da sequência atual de registros > 0 do município (até a data escolhida).
+// É a data do PRIMEIRO REGISTRO no painel, não a data do fato; difere da coluna "Dado atualizado em",
+// que é a data do último retrato do município.
+function registradoDesde(retratos, campo, dia) {
+  const cob = cobertura();
+  const desde = new Map();
+  for (const l of retratos) {
+    if (l.data_ref > dia) break;
+    if (!valeEm(l, dia, cob)) continue;
+    if (n0(l[campo]) > 0) { if (!desde.get(l.cod_ibge)) desde.set(l.cod_ibge, l.data_ref); }
+    else desde.set(l.cod_ibge, null);
+  }
+  return desde;
+}
 // série diária do estado (ou do recorte): soma, a cada dia, o último retrato válido de cada município;
 // dia sem nenhum retrato válido fica sem ponto (buraco na linha)
 function evolucaoDanos(retratos, campo, ini, fim) {
@@ -553,7 +567,9 @@ const REDECS = {
       if (!item || !danos.linhas) { sec.hidden = true; return; }
       sec.hidden = false;
       const [campo, rotulo] = item;
-      const linhas = danos.linhas.filter((l) => (l[campo] || 0) > 0);
+      const desde = danos.historico ? registradoDesde(danos.retratos, campo, danos.dia) : null;
+      const linhas = danos.linhas.filter((l) => (l[campo] || 0) > 0)
+        .map((l) => (desde ? { ...l, desde: desde.get(l.cod_ibge) || l.data_ref } : l));
       document.getElementById("r-danos-titulo").textContent = danos.historico
         ? `${rotulo}: ${fmt(soma(linhas, campo))} · ${legendaDanos(campo, danos.dia)} — por município`
         : `${rotulo}: ${fmt(soma(linhas, campo))} — de onde vem`;
@@ -564,7 +580,10 @@ const REDECS = {
         ? [{ campo: "municipio", titulo: "Município", formato: titulo }, { campo: "redec", titulo: "REDEC", formato: rotuloRedec },
           ...[["desalojados", "Desalojados"], ["desabrigados", "Desabrigados"], ["obitos", "Óbitos"], ["outros_afetados", "Outros afetados"], ["afetados", "Afetados (total)"]]
             .map(([c, r]) => ({ campo: c, titulo: c === campo ? `▶ ${r}` : r, tipo: "num" })),
-          { campo: "data_ref", titulo: "Registro de", formato: fmtData }]
+          { campo: "desde", titulo: "Registrado desde", formato: fmtData,
+            dica: "Data do primeiro registro deste número no painel (início da sequência atual). Não é necessariamente a data do fato." },
+          { campo: "data_ref", titulo: "Dado atualizado em", formato: fmtData,
+            dica: "Data do último registro do município até a data escolhida. Não é a data do fato." }]
         : [{ campo: "municipio", titulo: "Município", formato: titulo }, { campo: "redec", titulo: "REDEC", formato: rotuloRedec },
           ...DANOS.map(([c, r]) => ({ campo: c, titulo: c === campo ? `▶ ${r}` : r, tipo: "num" }))];
       tabela(el, { nome: `danos_humanos_${campo}`, linhas, porPagina: 100, ordem: { campo, dir: -1 }, colunas });

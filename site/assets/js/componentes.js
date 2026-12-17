@@ -56,7 +56,7 @@ export function tabela(el, { colunas, linhas, nome = "dados", porPagina = 50, or
       <div class="tabela__acoes"><span class="t-conta"></span><button type="button" class="t-csv">Exportar CSV</button></div>
     </div>
     <div class="tabela__rolagem"><table><thead><tr>${colunas
-      .map((c) => `<th data-campo="${c.campo}" scope="col">${esc(c.titulo)}</th>`)
+      .map((c) => `<th data-campo="${c.campo}" scope="col"${c.dica ? ` title="${esc(c.dica)}"` : ""}>${esc(c.titulo)}</th>`)
       .join("")}</tr></thead><tbody></tbody></table></div>
     <div class="paginacao"></div>`;
   const tbody = el.querySelector("tbody");
