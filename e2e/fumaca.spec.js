@@ -99,21 +99,25 @@ test("REDEC e município aceitam várias escolhas, e o link guarda todas", async
 
 test("período com hora é contínuo (de dia/hora até dia/hora) e vai no link", async ({ page, request }) => {
   const linhas = await (await request.get("/data/sisgeo.json")).json();
-  const dias = [...new Set(linhas.filter((l) => l.data_ocorrencia?.slice(11, 16)).map((l) => l.data_ocorrencia.slice(0, 10)))].sort();
-  const [de, ate] = [dias.at(-2), dias.at(-1)];
+  // os dados publicados mudam a cada leitura: escolhe a noite (19:00 às 07:00) com mais registros,
+  // porque uma janela vazia não mostra os cartões que o teste lê
+  const quandoDe = (l) => (l.data_ocorrencia || "").slice(0, 16).replace(" ", "T");
+  const seguinte = (d) => new Date(Date.parse(d) + 864e5).toISOString().slice(0, 10);
+  const naJanela = (de, ate) => linhas.filter((l) => {
+    const q = quandoDe(l);
+    return q.length === 16 && q >= `${de}T19:00` && q <= `${ate}T07:00`;
+  }).length;
+  const dias = [...new Set(linhas.map((l) => quandoDe(l).slice(0, 10)).filter(Boolean))];
+  const [de, noites] = dias.map((d) => [d, naJanela(d, seguinte(d))]).sort((a, b) => b[1] - a[1])[0];
+  test.skip(noites === 0, "sem ocorrências noturnas nos dados publicados");
+  const ate = seguinte(de);
   await abrir(page, "#amb=sisgeo&aba=depuracao");
   const kpi = page.locator("#s-dep-kpis .kpi__valor").first(); // Registradas
   const n = async () => Number((await kpi.innerText()).replace(/\D/g, ""));
   const total = await n();
   await page.goto("about:blank"); // mudar só o # não recarrega os filtros do link
   await abrir(page, `#amb=sisgeo&aba=depuracao&de=${de}&ate=${ate}&hde=19%3A00&hate=07%3A00`);
-  const esperado = linhas.filter((l) => {
-    const quando = (l.data_ocorrencia || "").slice(0, 16).replace(" ", "T"), d = quando.slice(0, 10);
-    if (d < de || d > ate) return false;
-    if (d === de && !(quando.slice(11) >= "19:00")) return false;
-    if (d === ate && !(quando.slice(11) && quando.slice(11) <= "07:00")) return false;
-    return true;
-  }).length;
+  const esperado = naJanela(de, ate);
   await expect.poll(n).toBe(esperado);
   await expect(page.locator("#f-de")).toHaveValue(`${de}T19:00`);
   await expect(page.locator("#f-ate")).toHaveValue(`${ate}T07:00`);
