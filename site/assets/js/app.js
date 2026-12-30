@@ -70,11 +70,16 @@ const CAMPO_HORA = {
   fogo_sisgeo: (l) => l.data_ocorrencia?.slice(11, 16), sisgeo: (l) => l.data_ocorrencia?.slice(11, 16),
   eventos: (l) => l.hora, alertas_msg: (l) => l.hora,
 };
-// Janela de horário de cada dia. Se "das" for maior que "às", atravessa a meia-noite (22:00 às 06:00).
-function naJanelaHoraria(h) {
-  const de = st.hde || "00:00", ate = st.hate || "23:59";
-  if (!h) return false;
-  return de <= ate ? h >= de && h <= ate : h >= de || h <= ate;
+// O período é contínuo: de (data "De" + hora) até (data "Até" + hora). A hora só recorta o primeiro e o
+// último dia, e só vale junto da sua data. Os dias do meio entram inteiros.
+const horaDe = () => (st.de ? st.hde : ""), horaAte = () => (st.ate ? st.hate : "");
+// comAnoAnterior: usado na comparação anual, que recorta os mesmos limites um ano antes
+function dentroDoHorario(d, h, comAnoAnterior) {
+  const naBorda = (data) => d === data || (comAnoAnterior && d === menosUmAno(data) && !(d >= st.de && d <= st.ate));
+  const de = horaDe(), ate = horaAte();
+  if (de && naBorda(st.de) && !(h && h >= de)) return false;
+  if (ate && naBorda(st.ate) && !(h && h <= ate)) return false;
+  return true;
 }
 
 // Depuração do SisGeO (feita no ETL): linhas com "depuracao" (situacao | motivo | ambos) não contam
@@ -83,7 +88,7 @@ function filtrar(nome, { comPeriodo = true, depuracao = "validas", semTipo = fal
   const linhas = BASE.dados[nome];
   if (linhas === null || linhas === undefined) return null;
   const fd = CAMPO_DATA[nome];
-  const fh = (st.hde || st.hate) ? CAMPO_HORA[nome] : null;
+  const fh = (horaDe() || horaAte()) ? CAMPO_HORA[nome] : null;
   const rs = redecsSel(), ms = munsSel();
   return linhas.filter((l) => {
     if (depuracao === "validas" && l.depuracao) return false;
@@ -92,7 +97,7 @@ function filtrar(nome, { comPeriodo = true, depuracao = "validas", semTipo = fal
       const d = fd(l);
       if (!d || (st.de && d < st.de) || (st.ate && d > st.ate)) return false;
     }
-    if (fh && !naJanelaHoraria(fh(l))) return false;
+    if (fh && !dentroDoHorario(fd(l), fh(l), !comPeriodo)) return false;
     if (nome === "alertas_msg") {
       // mensagem sem local identificado vale para o estado todo; IDAP por região vale para a REDEC citada
       if (ms.length && l.municipios.length && !l.municipios.some((c) => ms.includes(c))) return false;
@@ -114,9 +119,11 @@ function aplicarPeriodo(p) {
   else if (p === "ano") { st.de = hoje.slice(0, 4) + "-01-01"; st.ate = hoje; }
   else { st.de = somaDias(hoje, -(Number(p) - 1)); st.ate = hoje; }
 }
-const descricaoHorario = () => (st.hde || st.hate ? ` · das ${st.hde || "00:00"} às ${st.hate || "23:59"}` : "");
-const descricaoPeriodo = () =>
-  (!st.de && !st.ate ? "todo o período" : `${st.de ? fmtData(st.de) : "início"} a ${st.ate ? fmtData(st.ate) : "hoje"}`) + descricaoHorario();
+const descricaoPeriodo = () => {
+  if (!st.de && !st.ate) return "todo o período";
+  const ponta = (d, h) => fmtData(d) + (h ? ` ${h}` : "");
+  return `${st.de ? ponta(st.de, horaDe()) : "início"} a ${st.ate ? ponta(st.ate, horaAte()) : "hoje"}`;
+};
 
 // municípios oferecidos = os das REDECs escolhidas (todos, se nenhuma); escolhas fora delas saem
 function preencherMunicipios() {
@@ -135,13 +142,15 @@ function montarFiltros() {
   preencherMunicipios();
   document.querySelector(".filtros__periodo").addEventListener("click", (e) => {
     const b = e.target.closest("button");
-    if (b) { aplicarPeriodo(b.dataset.periodo); atualizar(); }
+    if (b) { st.hde = st.hate = ""; aplicarPeriodo(b.dataset.periodo); atualizar(); }
   });
-  document.getElementById("f-de").addEventListener("change", (e) => { st.de = e.target.value; st.periodo = ""; atualizar(); });
-  document.getElementById("f-ate").addEventListener("change", (e) => { st.ate = e.target.value; st.periodo = ""; atualizar(); });
-  // o horário não mexe nos botões Hoje/7 dias/...: é um recorte a mais sobre o período escolhido
-  document.getElementById("f-hde").addEventListener("change", (e) => { st.hde = e.target.value; atualizar(); });
-  document.getElementById("f-hate").addEventListener("change", (e) => { st.hate = e.target.value; atualizar(); });
+  // cada campo traz data e hora; início do dia (00:00) e fim do dia (23:59) contam como "dia inteiro"
+  const ligarPonta = (id, data, hora, diaInteiro) => document.getElementById(id).addEventListener("change", (e) => {
+    const [d = "", h = ""] = e.target.value.split("T");
+    st[data] = d; st[hora] = h === diaInteiro ? "" : h.slice(0, 5); st.periodo = ""; atualizar();
+  });
+  ligarPonta("f-de", "de", "hde", "00:00");
+  ligarPonta("f-ate", "ate", "hate", "23:59");
   const selT = document.getElementById("f-tipo");
   ordenar(contarPor((BASE.dados.sisgeo || []).filter((l) => !l.depuracao), "tipo")).forEach(([t]) => selT.add(new Option(t, t)));
   selT.addEventListener("change", (e) => { st.tipo = e.target.value; atualizar(); });
@@ -154,10 +163,8 @@ function montarFiltros() {
 
 function sincronizarControles() {
   document.body.dataset.amb = st.amb;
-  document.getElementById("f-de").value = st.de;
-  document.getElementById("f-ate").value = st.ate;
-  document.getElementById("f-hde").value = st.hde;
-  document.getElementById("f-hate").value = st.hate;
+  document.getElementById("f-de").value = st.de ? `${st.de}T${st.hde || "00:00"}` : "";
+  document.getElementById("f-ate").value = st.ate ? `${st.ate}T${st.hate || "23:59"}` : "";
   ctrlRedec.marcar(redecsSel());
   ctrlMun.marcar(munsSel());
   document.getElementById("f-tipo").value = st.tipo;

@@ -126,6 +126,7 @@ body[data-amb="fogo"] { --acento: #a16207; --acento-suave: #fdf3dc; }
 .filtros > label, .filtros > .filtro { display: grid; gap: 3px; font-size: 11.5px; font-weight: 500; color: var(--texto-2); text-transform: uppercase; letter-spacing: .04em; }
 .filtros input, .filtros select { text-transform: none; letter-spacing: 0; font-size: 13.5px; color: var(--texto); background: var(--superficie);
   border: 1px solid var(--borda); border-radius: 7px; padding: 6px 9px; min-width: 0; max-width: 260px; }
+.filtros__intervalo { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; text-transform: none; letter-spacing: 0; }
 .filtros__periodo { display: inline-flex; background: var(--superficie); border: 1px solid var(--borda); border-radius: 8px; padding: 2px; }
 .filtros__periodo button, .alternador button { border: 0; background: none; padding: 5px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--texto-2); }
 .filtros__periodo button[aria-pressed="true"], .alternador button[aria-pressed="true"] { background: var(--marca); color: #fff; }
@@ -281,7 +282,7 @@ body:not([data-amb="fogo"]) [data-so-amb="fogo"] { display: none; }
   color: var(--texto-2); letter-spacing: .01em; }
 .kpi__valor--texto { font-size: 19px; line-height: 1.25; letter-spacing: -.01em; overflow-wrap: anywhere; }
 @media (max-width: 640px) { .topo__logo { width: 44px; height: 44px; } }
-@media (min-width: 641px) { .filtros select { max-width: 210px; } .filtros input[type=date] { width: 140px; } }
+@media (min-width: 641px) { .filtros select { max-width: 210px; } .filtros input[type=datetime-local] { width: 193px; } }
 @media (max-width: 640px) { .grafico--rosca { height: 470px; } }
 @media (max-width: 640px) {
   .ambientes__fonte { display: none; }

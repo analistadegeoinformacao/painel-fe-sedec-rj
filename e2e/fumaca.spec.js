@@ -97,40 +97,33 @@ test("REDEC e município aceitam várias escolhas, e o link guarda todas", async
   await expect.poll(n).toBe(total);
 });
 
-test("filtro de horário recorta cada dia, atravessa a meia-noite e vai no link", async ({ page, request }) => {
-  // a conta esperada sai dos próprios dados publicados: ocorrência sem data/hora legível (avisada na
-  // Qualidade dos dados) não cai em nenhuma janela de horário e não pode bloquear a publicação
+test("período com hora é contínuo (de dia/hora até dia/hora) e vai no link", async ({ page, request }) => {
   const linhas = await (await request.get("/data/sisgeo.json")).json();
-  const comHora = linhas.filter((l) => l.data_ocorrencia?.slice(11, 16)).length;
+  const dias = [...new Set(linhas.filter((l) => l.data_ocorrencia?.slice(11, 16)).map((l) => l.data_ocorrencia.slice(0, 10)))].sort();
+  const [de, ate] = [dias.at(-2), dias.at(-1)];
   await abrir(page, "#amb=sisgeo&aba=depuracao");
   const kpi = page.locator("#s-dep-kpis .kpi__valor").first(); // Registradas
   const n = async () => Number((await kpi.innerText()).replace(/\D/g, ""));
   const total = await n();
-  expect(total).toBeGreaterThan(0);
-  const janela = async (de, ate) => {
-    await page.fill("#f-hde", de);
-    await page.fill("#f-hate", ate);
-    await page.locator("#f-hate").dispatchEvent("change");
-  };
-  await janela("06:00", "11:59");
-  await expect.poll(n).toBeLessThan(total);
-  const manha = await n();
-  await expect(page.locator("#s-dep-kpis .kpi__sub").first()).toContainText("das 06:00 às 11:59");
-  expect(new URLSearchParams(new URL(page.url()).hash.slice(1)).get("hde")).toBe("06:00");
-  // "das 22:00 às 05:59" atravessa a meia-noite; as duas janelas e o resto do dia somam o total
-  await janela("12:00", "21:59");
-  const tarde = await n();
-  await janela("22:00", "05:59");
-  const noite = await n();
-  await janela("00:00", "05:59");
-  const madrugada = await n();
-  await janela("22:00", "23:59");
-  const fimDoDia = await n();
-  expect(noite).toBe(madrugada + fimDoDia);
-  expect(manha + tarde + noite).toBe(comHora);
-  // o horário não mexe nos botões de período e some ao limpar
+  await page.goto("about:blank"); // mudar só o # não recarrega os filtros do link
+  await abrir(page, `#amb=sisgeo&aba=depuracao&de=${de}&ate=${ate}&hde=19%3A00&hate=07%3A00`);
+  const esperado = linhas.filter((l) => {
+    const quando = (l.data_ocorrencia || "").slice(0, 16).replace(" ", "T"), d = quando.slice(0, 10);
+    if (d < de || d > ate) return false;
+    if (d === de && !(quando.slice(11) >= "19:00")) return false;
+    if (d === ate && !(quando.slice(11) && quando.slice(11) <= "07:00")) return false;
+    return true;
+  }).length;
+  await expect.poll(n).toBe(esperado);
+  await expect(page.locator("#f-de")).toHaveValue(`${de}T19:00`);
+  await expect(page.locator("#f-ate")).toHaveValue(`${ate}T07:00`);
+  // editar o campo atualiza o link
+  await page.fill("#f-ate", `${ate}T08:30`);
+  await page.locator("#f-ate").dispatchEvent("change");
+  await expect.poll(() => new URLSearchParams(new URL(page.url()).hash.slice(1)).get("hate")).toBe("08:30");
+  await expect(page.locator("#s-dep-kpis .kpi__sub").first()).toContainText("19:00 a ");
   await page.click("#f-limpar");
-  await expect(page.locator("#f-hde")).toHaveValue("");
+  await expect(page.locator("#f-de")).toHaveValue("");
   await expect.poll(n).toBe(total);
 });
 
@@ -268,8 +261,8 @@ test("SisGeO · Chuvas avisa que o fogo tem ambiente próprio (quando houver fog
 test("gráfico volta a aparecer depois de um filtro sem registros", async ({ page }) => {
   await page.goto("/#amb=sisgeo");
   await page.waitForFunction(() => window.__painelPronto);
-  await page.fill("#f-de", "1990-01-01");
-  await page.fill("#f-ate", "1990-01-02");
+  await page.fill("#f-de", "1990-01-01T00:00");
+  await page.fill("#f-ate", "1990-01-02T23:59");
   await page.locator("#f-ate").dispatchEvent("change");
   await expect(page.locator("#s-redec .vazio")).toBeVisible();
   await page.click(".filtros__periodo button[data-periodo=tudo]");
